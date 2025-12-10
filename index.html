@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Geometric Sound Art</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Pretendard', sans-serif;
+            background: radial-gradient(circle at center, #1a1a2e 0%, #0f0f1a 100%);
+            color: white;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            overflow: hidden;
+        }
+
+        .container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            text-align: center;
+            z-index: 10;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            background: linear-gradient(to right, #00f260, #0575e6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0 0 20px rgba(5, 117, 230, 0.3);
+        }
+
+        /* 메인 캔버스 (원형 패턴) */
+        #mainCanvas {
+            width: 100%;
+            height: 450px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 20px;
+            box-shadow: 0 0 30px rgba(0, 242, 96, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            margin-bottom: 10px;
+        }
+
+        /* 하단 파형 캔버스 */
+        #waveCanvas {
+            width: 100%;
+            height: 100px;
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 15px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .controls {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            margin-top: 25px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            padding: 12px 25px;
+            font-size: 1rem;
+            font-weight: bold;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: white;
+        }
+
+        #startBtn {
+            background: linear-gradient(135deg, #00f260 0%, #0575e6 100%);
+            box-shadow: 0 4px 15px rgba(5, 117, 230, 0.4);
+        }
+        #previewBtn {
+            background: linear-gradient(135deg, #FF9D6C 0%, #BB4E75 100%);
+            box-shadow: 0 4px 15px rgba(187, 78, 117, 0.4);
+        }
+        #stopBtn {
+            background: #444;
+            color: #aaa;
+        }
+        
+        button:hover { transform: translateY(-2px); filter: brightness(1.2); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+        
+        #stopBtn.active {
+            background: linear-gradient(135deg, #ff416c 0%, #ff4b2b 100%);
+            color: white;
+            box-shadow: 0 4px 15px rgba(255, 75, 43, 0.4);
+        }
+
+        .info-panel {
+            margin-top: 15px;
+            font-size: 0.9rem;
+            color: #aaa;
+            height: 20px;
+        }
+
+        /* 상태 표시등 */
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #555;
+            display: inline-block;
+        }
+        .status-dot.active { background: #00f260; box-shadow: 0 0 10px #00f260; }
+        .status-dot.preview { background: #FF9D6C; box-shadow: 0 0 10px #FF9D6C; }
+
+        /* 비트 감지 플래시 효과 */
+        .beat-flash {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, rgba(0, 242, 96, 0.2) 0%, transparent 70%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.1s;
+            z-index: 5;
+        }
+        .beat-flash.active {
+            opacity: 1;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="beat-flash" id="beatFlash"></div>
+
+    <div class="container">
+        <h1>🪐 Sonic Solar System</h1>
+        
+        <canvas id="mainCanvas"></canvas>
+        
+        <canvas id="waveCanvas"></canvas>
+
+        <div class="info-panel" id="statusText">
+            대기 중... 버튼을 눌러 시작하세요.
+        </div>
+
+        <div class="controls">
+            <button id="startBtn">🎤 마이크 시작</button>
+            <button id="previewBtn">🧪 미리보기</button>
+            <button id="stopBtn" disabled>⏹️ 멈춤</button>
+        </div>
+    </div>
+
+    <script>
+        // --- 설정 및 변수 ---
+        const mainCanvas = document.getElementById('mainCanvas');
+        const waveCanvas = document.getElementById('waveCanvas');
+        const mainCtx = mainCanvas.getContext('2d');
+        const waveCtx = waveCanvas.getContext('2d');
+        
+        const startBtn = document.getElementById('startBtn');
+        const previewBtn = document.getElementById('previewBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusText = document.getElementById('statusText');
+        const beatFlash = document.getElementById('beatFlash');
+
+        let audioContext, analyser, microphone, dataArray, bufferLength;
+        let animationId;
+        let mode = 'idle'; // 'idle', 'mic', 'preview'
+        let rotationAngle = 0; // 회전 애니메이션용
+        let prevVolume = 0; // 비트 감지용
+        let pulseScale = 1; // 펄스 효과용
+
+        // 캔버스 크기 조정
+        function resizeCanvases() {
+            mainCanvas.width = mainCanvas.offsetWidth;
+            mainCanvas.height = mainCanvas.offsetHeight;
+            waveCanvas.width = waveCanvas.offsetWidth;
+            waveCanvas.height = waveCanvas.offsetHeight;
+        }
+        window.addEventListener('resize', resizeCanvases);
+        resizeCanvases();
+
+        // --- 태양계 데이터 ---
+        const solarSystem = {
+            sun: { radius: 25, color: '#FDB813', glow: 30 },
+            planets: [
+                { name: '수성', radius: 4, orbitRadius: 60, baseSpeed: 0.04, color: '#8C7853', moons: [] },
+                { name: '금성', radius: 7, orbitRadius: 90, baseSpeed: 0.03, color: '#FFC649', moons: [] },
+                { name: '지구', radius: 8, orbitRadius: 130, baseSpeed: 0.02, color: '#4A90E2', moons: [
+                    { radius: 2, orbitRadius: 15, baseSpeed: 0.08, color: '#CCCCCC' }
+                ]},
+                { name: '화성', radius: 6, orbitRadius: 170, baseSpeed: 0.018, color: '#E27B58', moons: [
+                    { radius: 1.5, orbitRadius: 12, baseSpeed: 0.1, color: '#999999' }
+                ]},
+                { name: '목성', radius: 15, orbitRadius: 240, baseSpeed: 0.008, color: '#C88B3A', moons: [
+                    { radius: 2, orbitRadius: 25, baseSpeed: 0.06, color: '#E6E6E6' },
+                    { radius: 1.5, orbitRadius: 30, baseSpeed: 0.05, color: '#D4D4D4' }
+                ]},
+                { name: '토성', radius: 13, orbitRadius: 300, baseSpeed: 0.006, color: '#F4E8C1', ring: true, moons: [
+                    { radius: 1.5, orbitRadius: 28, baseSpeed: 0.07, color: '#E0E0E0' }
+                ]},
+                { name: '천왕성', radius: 10, orbitRadius: 350, baseSpeed: 0.004, color: '#4FD0E7', moons: [] },
+                { name: '해왕성', radius: 9, orbitRadius: 390, baseSpeed: 0.003, color: '#4166F5', moons: [] }
+            ]
+        };
+
+        let planetAngles = solarSystem.planets.map(() => Math.random() * Math.PI * 2); // 각 행성의 각도
+        let moonAngles = solarSystem.planets.map(planet => 
+            planet.moons.map(() => Math.random() * Math.PI * 2)
+        ); // 각 위성의 각도
+
+        // --- 소리 세기에 따른 속도 계산 함수 ---
+        function calculateSpeed(baseSpeed, volume) {
+            // volume: 0~100+ 범위
+            // volume이 낮으면 (0~20) 느리게, 높으면 (50+) 빠르게
+            const minSpeedMultiplier = 0.2;  // 최소 20% 속도
+            const maxSpeedMultiplier = 5.0;  // 최대 500% 속도
+            
+            // volume을 0~1 범위로 정규화 (0~100 기준)
+            const normalizedVolume = Math.min(volume / 100, 1);
+            
+            // 속도 승수 계산 (로그 스케일로 더 자연스럽게)
+            const speedMultiplier = minSpeedMultiplier + 
+                (maxSpeedMultiplier - minSpeedMultiplier) * Math.pow(normalizedVolume, 1.5);
+            
+            return baseSpeed * speedMultiplier;
+        }
+
+        // --- 주파수 대역별 색상 구분 함수 ---
+        function getFrequencyColor(dominantFreq, value) {
+            let hue, colorName;
+            
+            if (dominantFreq < 300) {
+                hue = 240; // 저음 = 파랑
+                colorName = "저음";
+            } else if (dominantFreq < 1000) {
+                hue = 180; // 중저음 = 청록
+                colorName = "중저음";
+            } else if (dominantFreq < 3000) {
+                hue = 120; // 중고음 = 녹색
+                colorName = "중고음";
+            } else {
+                hue = 60; // 고음 = 노랑
+                colorName = "고음";
+            }
+            
+            const lightness = 50 + (value / 255) * 40;
+            return { hue, colorName, lightness };
+        }
+
+        // --- 태양 그리기 ---
+        function drawSun(volume) {
+            const pulseSize = solarSystem.sun.radius * (1 + (volume / 200) * 0.3);
+            
+            // 태양 코로나 효과
+            const gradient = mainCtx.createRadialGradient(0, 0, 0, 0, 0, pulseSize * 1.5);
+            gradient.addColorStop(0, solarSystem.sun.color);
+            gradient.addColorStop(0.5, solarSystem.sun.color + 'AA');
+            gradient.addColorStop(1, solarSystem.sun.color + '00');
+            
+            mainCtx.fillStyle = gradient;
+            mainCtx.beginPath();
+            mainCtx.arc(0, 0, pulseSize * 1.5, 0, Math.PI * 2);
+            mainCtx.fill();
+            
+            // 태양 본체
+            mainCtx.fillStyle = solarSystem.sun.color;
+            mainCtx.beginPath();
+            mainCtx.arc(0, 0, pulseSize, 0, Math.PI * 2);
+            mainCtx.fill();
+            
+            // 빛나는 효과
+            mainCtx.shadowBlur = solarSystem.sun.glow * (1 + volume / 100);
+            mainCtx.shadowColor = solarSystem.sun.color;
+            mainCtx.fill();
+            mainCtx.shadowBlur = 0;
+        }
+
+        // --- 궤도 그리기 ---
+        function drawOrbit(radius, frequencyData, index, dominantFreq) {
+            const freqIndex = Math.floor((index / solarSystem.planets.length) * (frequencyData.length / 2));
+            const value = frequencyData[freqIndex];
+            
+            // 주파수에 따른 궤도 색상
+            const colorInfo = getFrequencyColor(dominantFreq, value);
+            const alpha = 0.2 + (value / 255) * 0.3;
+            
+            mainCtx.strokeStyle = `hsla(${colorInfo.hue}, 70%, 60%, ${alpha})`;
+            mainCtx.lineWidth = 1 + (value / 255) * 2;
+            
+            mainCtx.beginPath();
+            mainCtx.arc(0, 0, radius, 0, Math.PI * 2);
+            mainCtx.stroke();
+            
+            // 음량이 클 때 궤도가 빛남
+            if (value > 150) {
+                mainCtx.shadowBlur = 10;
+                mainCtx.shadowColor = `hsl(${colorInfo.hue}, 70%, 60%)`;
+                mainCtx.stroke();
+                mainCtx.shadowBlur = 0;
+            }
+        }
+
+        // --- 행성 그리기 ---
+        function drawPlanet(planet, angle, volume) {
+            const x = Math.cos(angle) * planet.orbitRadius;
+            const y = Math.sin(angle) * planet.orbitRadius;
+            
+            mainCtx.save();
+            mainCtx.translate(x, y);
+            
+            // 행성 빛남 효과 (음량에 따라)
+            const planetGlow = 5 + (volume / 50);
+            mainCtx.shadowBlur = planetGlow;
+            mainCtx.shadowColor = planet.color;
+            
+            // 행성 본체
+            mainCtx.fillStyle = planet.color;
+            mainCtx.beginPath();
+            mainCtx.arc(0, 0, planet.radius * (1 + volume / 500), 0, Math.PI * 2);
+            mainCtx.fill();
+            
+            // 토성의 고리
+            if (planet.ring) {
+                mainCtx.strokeStyle = planet.color + 'AA';
+                mainCtx.lineWidth = 2;
+                mainCtx.beginPath();
+                mainCtx.ellipse(0, 0, planet.radius * 1.8, planet.radius * 0.5, 0, 0, Math.PI * 2);
+                mainCtx.stroke();
+            }
+            
+            mainCtx.shadowBlur = 0;
+            mainCtx.restore();
+            
+            return { x, y };
+        }
+
+        // --- 위성 그리기 ---
+        function drawMoon(moon, moonAngle, planetPos) {
+            const x = planetPos.x + Math.cos(moonAngle) * moon.orbitRadius;
+            const y = planetPos.y + Math.sin(moonAngle) * moon.orbitRadius;
+            
+            mainCtx.fillStyle = moon.color;
+            mainCtx.beginPath();
+            mainCtx.arc(x, y, moon.radius, 0, Math.PI * 2);
+            mainCtx.fill();
+        }
+
+        // --- 시각화 함수들 ---
+
+        // 1. 태양계 패턴 그리기 (메인)
+        function drawArtisticPattern(frequencyData, dominantFreq, volume) {
+            const centerX = mainCanvas.width / 2;
+            const centerY = mainCanvas.height / 2;
+
+            // 잔상 효과를 위해 검은색을 옅게 덮어씌움
+            mainCtx.fillStyle = 'rgba(15, 15, 26, 0.15)'; 
+            mainCtx.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+
+            // 소리가 작으면 그리지 않음 (단, 잔상은 남김)
+            if (volume < 5) return;
+
+            mainCtx.save();
+            mainCtx.translate(centerX, centerY);
+            
+            // 비트 감지시 펄스 효과 적용
+            mainCtx.scale(pulseScale, pulseScale);
+            
+            // 태양 그리기
+            drawSun(volume);
+            
+            // 음량에 따라 표시할 행성 개수 결정
+            const visiblePlanets = Math.min(
+                solarSystem.planets.length,
+                Math.floor(3 + (volume / 12))
+            );
+            
+            // 각 행성과 궤도 그리기
+            for (let i = 0; i < visiblePlanets; i++) {
+                const planet = solarSystem.planets[i];
+                
+                // 궤도 그리기
+                drawOrbit(planet.orbitRadius, frequencyData, i, dominantFreq);
+                
+                // ⭐ 소리 세기에 따라 행성 속도 동적 계산
+                const currentSpeed = calculateSpeed(planet.baseSpeed, volume);
+                
+                // 행성 각도 업데이트 (동적 속도 적용)
+                planetAngles[i] += currentSpeed;
+                
+                // 행성 그리기
+                const planetPos = drawPlanet(planet, planetAngles[i], volume);
+                
+                // 위성 그리기
+                planet.moons.forEach((moon, moonIndex) => {
+                    // ⭐ 소리 세기에 따라 위성 속도 동적 계산
+                    const currentMoonSpeed = calculateSpeed(moon.baseSpeed, volume);
+                    
+                    // 위성 각도 업데이트 (동적 속도 적용)
+                    moonAngles[i][moonIndex] += currentMoonSpeed;
+                    drawMoon(moon, moonAngles[i][moonIndex], planetPos);
+                });
+            }
+            
+            mainCtx.restore();
+            
+            // 펄스 효과 감쇠
+            if (pulseScale > 1) {
+                pulseScale -= 0.02;
+                if (pulseScale < 1) pulseScale = 1;
+            }
+        }
+
+        // 2. 파형 그리기 (하단) - 색상 개선
+        function drawWaveform(timeData, dominantFreq) {
+            waveCtx.fillStyle = 'rgb(20, 20, 30)'; // 배경 덮기 (잔상 없음)
+            waveCtx.fillRect(0, 0, waveCanvas.width, waveCanvas.height);
+
+            // ⭐ 주파수에 따라 파형 색상도 변경
+            const colorInfo = getFrequencyColor(dominantFreq, 255);
+            waveCtx.lineWidth = 2;
+            waveCtx.strokeStyle = `hsl(${colorInfo.hue}, 80%, 60%)`; 
+            waveCtx.beginPath();
+
+            const sliceWidth = waveCanvas.width * 1.0 / timeData.length;
+            let x = 0;
+
+            for (let i = 0; i < timeData.length; i++) {
+                const v = timeData[i] / 128.0; // 0~2 사이 값
+                const y = v * waveCanvas.height / 2;
+
+                if (i === 0) waveCtx.moveTo(x, y);
+                else waveCtx.lineTo(x, y);
+
+                x += sliceWidth;
+            }
+            waveCtx.lineTo(waveCanvas.width, waveCanvas.height / 2);
+            waveCtx.stroke();
+        }
+
+        // ⭐ 비트 감지 함수
+        function detectBeat(currentVolume) {
+            // 급격한 볼륨 증가 감지 (이전보다 1.5배 이상 커졌을 때)
+            if (currentVolume > prevVolume * 1.5 && currentVolume > 30) {
+                // 펄스 효과 트리거
+                pulseScale = 1.15;
+                
+                // 화면 플래시 효과
+                beatFlash.classList.add('active');
+                setTimeout(() => {
+                    beatFlash.classList.remove('active');
+                }, 100);
+            }
+            prevVolume = currentVolume;
+        }
+
+        // --- 메인 루프 ---
+        function renderFrame() {
+            animationId = requestAnimationFrame(renderFrame);
+
+            // 데이터 공간 준비
+            let freqData = new Uint8Array(256);
+            let timeData = new Uint8Array(256);
+            let dominantFreq = 0;
+            let averageVolume = 0;
+
+            if (mode === 'mic' && analyser) {
+                // 실제 마이크 데이터
+                analyser.getByteFrequencyData(freqData);
+                analyser.getByteTimeDomainData(timeData);
+
+                // 분석
+                let sum = 0;
+                let maxVal = 0;
+                let maxIdx = 0;
+                for(let i=0; i<freqData.length; i++){
+                    sum += freqData[i];
+                    if(freqData[i] > maxVal) { maxVal = freqData[i]; maxIdx = i; }
+                }
+                averageVolume = sum / freqData.length;
+                dominantFreq = maxIdx * audioContext.sampleRate / 2 / freqData.length;
+
+            } else if (mode === 'preview') {
+                // 가짜 데이터 생성 (시뮬레이션)
+                const time = Date.now() / 1000;
+                averageVolume = 30 + Math.sin(time * 3) * 20; // 볼륨이 오르락 내리락
+                dominantFreq = 200 + Math.sin(time) * 150;    // 주파수 변화
+                
+                // 랜덤하게 비트 시뮬레이션
+                if (Math.random() < 0.05) {
+                    averageVolume += 40; // 가끔 큰 소리
+                }
+                
+                // 가짜 주파수 배열 채우기
+                for(let i=0; i<freqData.length; i++) {
+                    // 특정 구간에 값 할당
+                    let val = Math.max(0, Math.sin(i * 0.1 + time) * 150 + (Math.random() * 50));
+                    freqData[i] = val * (averageVolume / 50);
+                }
+                // 가짜 파형 배열 채우기
+                for(let i=0; i<timeData.length; i++) {
+                    timeData[i] = 128 + Math.sin(i * 0.2 + time * 10) * averageVolume;
+                }
+            }
+
+            // ⭐ 비트 감지
+            detectBeat(averageVolume);
+
+            // 그리기 실행
+            drawArtisticPattern(freqData, dominantFreq, averageVolume);
+            drawWaveform(timeData, dominantFreq);
+            
+            // ⭐ 텍스트 업데이트 (행성 개수와 속도 정보 추가)
+            if (averageVolume > 5) {
+                const colorInfo = getFrequencyColor(dominantFreq, 255);
+                const visiblePlanets = Math.min(
+                    solarSystem.planets.length,
+                    Math.floor(3 + (averageVolume / 12))
+                );
+                
+                // 현재 속도 배율 계산
+                const normalizedVolume = Math.min(averageVolume / 100, 1);
+                const minSpeedMultiplier = 0.2;
+                const maxSpeedMultiplier = 5.0;
+                const speedMultiplier = minSpeedMultiplier + 
+                    (maxSpeedMultiplier - minSpeedMultiplier) * Math.pow(normalizedVolume, 1.5);
+                
+                statusText.innerHTML = `주파수: ${dominantFreq.toFixed(0)}Hz (${colorInfo.colorName}) | 음량: ${averageVolume.toFixed(0)} | 행성: ${visiblePlanets}개 | 속도: ${speedMultiplier.toFixed(1)}x`;
+            } else {
+                statusText.innerText = mode === 'idle' ? "중지됨" : "소리를 기다리는 중...";
+            }
+        }
+
+        // --- 제어 함수 ---
+        
+        async function startMic() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioContext.createAnalyser();
+                microphone = audioContext.createMediaStreamSource(stream);
+                microphone.connect(analyser);
+                analyser.fftSize = 512;
+
+                setMode('mic');
+                renderFrame();
+            } catch (err) {
+                alert("마이크 권한이 필요합니다.");
+            }
+        }
+
+        function startPreview() {
+            // 오디오 컨텍스트 없이 수학적으로만 시뮬레이션
+            setMode('preview');
+            renderFrame();
+        }
+
+        function stop() {
+            if (animationId) cancelAnimationFrame(animationId);
+            if (audioContext) audioContext.close();
+            
+            // 캔버스 초기화
+            mainCtx.clearRect(0,0, mainCanvas.width, mainCanvas.height);
+            waveCtx.clearRect(0,0, waveCanvas.width, waveCanvas.height);
+            
+            setMode('idle');
+            statusText.innerText = "중지됨";
+            prevVolume = 0;
+            pulseScale = 1;
+        }
+
+        function setMode(newMode) {
+            mode = newMode;
+            
+            // 버튼 상태 관리
+            startBtn.disabled = (mode !== 'idle');
+            previewBtn.disabled = (mode !== 'idle');
+            stopBtn.disabled = (mode === 'idle');
+            stopBtn.classList.toggle('active', mode !== 'idle');
+
+            if(mode === 'mic') statusText.innerText = "🎤 마이크 연결됨";
+            if(mode === 'preview') statusText.innerText = "🧪 시뮬레이션 모드 작동 중";
+        }
+
+        // 이벤트 리스너
+        startBtn.addEventListener('click', startMic);
+        previewBtn.addEventListener('click', startPreview);
+        stopBtn.addEventListener('click', stop);
+
+    </script>
+</body>
+</html>
